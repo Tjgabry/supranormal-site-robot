@@ -1,0 +1,59 @@
+# Met en ligne sur Vercel chaque nouvelle version de la branche main du dépôt du site.
+# Le dépôt du site est lu avec une clé en lecture seule ; les clés vivent dans les secrets de ce dépôt.
+name: Mise en ligne du site
+on:
+  schedule:
+    - cron: "*/5 * * * *"
+    - cron: "17 6 1 * *"   # une fois par mois : garde la planification active
+  workflow_dispatch:
+concurrency:
+  group: mise-en-ligne
+  cancel-in-progress: false
+permissions:
+  actions: write
+  contents: read
+jobs:
+  mise-en-ligne:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      DEPOT: git@github.com:Supranormal-co/supranormal-site.git
+      VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+      VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
+      VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID }}
+    steps:
+      - name: Version du site sur main
+        env:
+          CLE: ${{ secrets.SITE_DEPLOY_KEY }}
+        run: |
+          mkdir -p ~/.ssh && printf '%s\n' "$CLE" > ~/.ssh/site && chmod 600 ~/.ssh/site
+          echo "GIT_SSH_COMMAND=ssh -i $HOME/.ssh/site -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new" >> "$GITHUB_ENV"
+          export GIT_SSH_COMMAND="ssh -i $HOME/.ssh/site -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new"
+          SHA=$(git ls-remote "$DEPOT" refs/heads/main | cut -f1)
+          test -n "$SHA"
+          echo "SHA=$SHA" >> "$GITHUB_ENV"
+          echo "main : $SHA"
+
+      - name: Déjà envoyée ?
+        run: |
+          DERNIER=$(curl -fsS -H "Authorization: Bearer $VERCEL_TOKEN" \
+            "https://api.vercel.com/v6/deployments?projectId=$VERCEL_PROJECT_ID&teamId=$VERCEL_ORG_ID&target=production&limit=30" \
+            | jq -r '[.deployments[] | select(.meta.siteSha != null)][0] | "\(.meta.siteSha) \(.state)"')
+          echo "dernier envoi du robot : $DERNIER"
+          if [ "${DERNIER%% *}" = "$SHA" ]; then echo "ENVOYER=0" >> "$GITHUB_ENV"; else echo "ENVOYER=1" >> "$GITHUB_ENV"; fi
+
+      - name: Envoi à Vercel
+        if: env.ENVOYER == '1'
+        run: |
+          git clone --depth 1 --branch main "$DEPOT" site
+          test "$(git -C site rev-parse HEAD)" = "$SHA" || SHA=$(git -C site rev-parse HEAD)
+          rm -rf site/.git
+          cd site
+          npx --yes vercel@latest deploy --prod --yes --token "$VERCEL_TOKEN" --meta siteSha="$SHA" > ../url.txt
+          echo "en ligne : $(cat ../url.txt) (version $SHA)"
+
+      - name: Planification gardée active
+        if: github.event.schedule == '17 6 1 * *'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow enable mise-en-ligne.yml --repo "$GITHUB_REPOSITORY"
