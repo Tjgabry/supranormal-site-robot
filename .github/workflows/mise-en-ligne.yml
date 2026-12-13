@@ -49,7 +49,7 @@ jobs:
           test "$(git -C site rev-parse HEAD)" = "$SHA" || SHA=$(git -C site rev-parse HEAD)
           rm -rf site/.git
           cd site
-          npx --yes vercel@latest deploy --prod --yes --token "$VERCEL_TOKEN" --meta siteSha="$SHA" > ../url.txt
+          npx --yes vercel@69.1.0 deploy --prod --yes --token "$VERCEL_TOKEN" --meta siteSha="$SHA" > ../url.txt
           echo "en ligne : $(cat ../url.txt) (version $SHA)"
 
       - name: Planification gardée active
